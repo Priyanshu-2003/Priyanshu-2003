@@ -1,0 +1,74 @@
+# Zerodha Kite Connect API Configuration
+kite:
+  api_key: "YOUR_API_KEY"
+  api_secret: "YOUR_API_SECRET"
+  # access_token will be generated and stored here after login
+  access_token: ""
+
+# Redis Configuration
+redis:
+  host: "localhost"
+  port: 6379
+  db: 0
+
+# Trading Account Configuration
+account:
+  user_id: "YOUR_USER_ID"
+  # List of underlying symbols to trade (e.g., NIFTY, BANKNIFTY, RELIANCE)
+  tradeable_symbols:
+    - "NIFTY"
+    - "BANKNIFTY"
+
+# Risk Management Configuration
+risk_manager:
+  max_loss_per_trade_pct: 1.5  # Max loss per trade as a percentage of trade capital
+  max_daily_loss_pct: 3.0      # Max portfolio loss for the day before flattening
+  emergency_flatten_enabled: true
+  kill_switch_enabled: true
+
+# Position Sizing Configuration
+sizing:
+  kelly_fraction: 0.1 # Use 10% of the calculated Kelly fraction
+  volatility_target_pct: 2.0 # Target 2% portfolio volatility for allocation
+  max_position_size_pct: 10.0 # Max 10% of portfolio value in a single position
+
+# Strategy Configuration
+strategies:
+  credit_spreads:
+    enabled: true
+    delta_range: [0.1, 0.2]
+    days_to_expiration: [30, 45]
+    min_iv_rank: 50
+  iron_condors:
+    enabled: true
+    short_strike_delta: 0.1
+    wing_width_points: 50
+    days_to_expiration: [30, 45]
+    min_iv_rank: 50
+  hedged_straddles:
+    enabled: false # More complex, disabled by default
+    delta_hedge_threshold: 0.05
+    days_to_expiration: [15, 30]
+
+# Machine Learning Model Configuration
+ml_models:
+  regime_model_path: "models/hmm_regime_model.pkl"
+  trade_filter_model_path: "models/mlp_lstm_filter.h5"
+  retraining_schedule: "daily" # 'daily' or 'weekly'
+
+# Backtester Configuration
+backtester:
+  start_date: "2022-01-01"
+  end_date: "2023-01-01"
+  slippage_pct: 0.05 # 0.05% slippage per transaction side
+
+# Execution Handler Configuration
+execution:
+  default_quantity: 50 # Default lot size for NIFTY/BANKNIFTY
+  # More params like slippage tolerance could go here
+
+# Logging Configuration
+logging:
+  level: "INFO"
+  file: "logs/trading_engine.log"
+  format: "json"

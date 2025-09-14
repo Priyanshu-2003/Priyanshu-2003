@@ -1,0 +1,13 @@
+kiteconnect
+redis
+PyYAML
+pandas
+numpy
+scikit-learn
+tensorflow
+statsmodels
+streamlit
+plotly
+py_vollib
+pandas-ta
+python-json-logger
