@@ -16,8 +16,8 @@ class BullCallSpreadStrategy(BaseStrategy):
     6.  Construct the trade signal if a valid spread is found.
     """
 
-    def __init__(self, strategy_config: Dict[str, Any]):
-        super().__init__(strategy_config)
+    def __init__(self, strategy_config: Dict[str, Any], redis_cache=None):
+        super().__init__(strategy_config, redis_cache)
         self.name = "BullCallSpread"
 
     def find_trade_opportunities(self, market_data: Dict[str, pd.DataFrame],

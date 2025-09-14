@@ -49,11 +49,15 @@ strategies:
     enabled: false # More complex, disabled by default
     delta_hedge_threshold: 0.05
     days_to_expiration: [15, 30]
+  spike_direction_strategy:
+    enabled: true
+    oi_pcr_threshold_bearish: 1.2
+    oi_pcr_threshold_bullish: 0.8
 
 # Machine Learning Model Configuration
 ml_models:
-  regime_model_path: "models/hmm_regime_model.pkl"
-  trade_filter_model_path: "models/mlp_lstm_filter.h5"
+  # regime_model_path: "models/hmm_regime_model.pkl" # Not implemented yet
+  trade_filter_model_path: "models/spike_prediction_model.pkl"
   retraining_schedule: "daily" # 'daily' or 'weekly'
 
 # Backtester Configuration

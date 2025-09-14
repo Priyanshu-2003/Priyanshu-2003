@@ -1,6 +1,8 @@
 import time
 import logging
 from pathlib import Path
+import pandas as pd
+from datetime import datetime, timedelta
 
 from .utils.config_loader import load_config
 from .utils.logging_config import setup_logging
@@ -8,6 +10,7 @@ from .utils.redis_cache import RedisCache
 from .engine.broker.kite_broker import KiteBroker
 from .engine.features.feature_calculator import FeatureCalculator
 from .engine.strategies.bull_call_spread import BullCallSpreadStrategy
+from .engine.strategies.spike_direction_strategy import SpikeDirectionStrategy
 from .engine.execution.execution_handler import ExecutionHandler
 from .engine.risk.risk_manager import RiskManager
 
@@ -71,7 +74,18 @@ class TradingEngine:
         # This could be done dynamically by scanning the strategies directory
         if self.config.get('strategies', {}).get('bull_call_spread', {}).get('enabled', False):
             self.strategies.append(
-                BullCallSpreadStrategy(self.config['strategies']['bull_call_spread'])
+                BullCallSpreadStrategy(
+                    self.config['strategies']['bull_call_spread'],
+                    redis_cache=self.redis_cache
+                )
+            )
+
+        if self.config.get('strategies', {}).get('spike_direction_strategy', {}).get('enabled', False):
+            self.strategies.append(
+                SpikeDirectionStrategy(
+                    self.config['strategies']['spike_direction_strategy'],
+                    redis_cache=self.redis_cache
+                )
             )
 
         log.info(f"Engine initialized successfully with {len(self.strategies)} active strategies.")
@@ -91,7 +105,7 @@ class TradingEngine:
                     break
 
                 # 2. Fetch market data and calculate features
-                market_data, features = self._data_pipeline_placeholder()
+                market_data, features = self._data_pipeline()
 
                 # 3. Generate and execute signals if data is available
                 if market_data:
@@ -120,20 +134,186 @@ class TradingEngine:
                 log.info("Sleeping for 60 seconds before retrying...")
                 time.sleep(60)
 
-    def _data_pipeline_placeholder(self):
+    def _data_pipeline(self):
         """
-        This is a placeholder for a complex data pipeline. A real implementation
-        would fetch option chains, historical data, compute features for all
-        relevant instruments, and return them in a structured format.
+        Fetches and processes all necessary market data for strategies.
         """
-        log.info("Executing data pipeline (placeholder)...")
-        # In a real scenario, this is where you would call broker.get_instruments(),
-        # broker.get_quote() for option chains, broker.get_historical_data(),
-        # and then run feature_calculator on all of it.
-        # For this assembly step, we return empty dicts to show the structure.
-        market_data = {}
-        features = {}
-        return market_data, features
+        log.info("Executing data pipeline...")
+        all_market_data = {}
+        all_features = {}
+
+        # 1. Get all tradable instruments
+        try:
+            instruments_df = self.broker.get_instruments()
+        except Exception as e:
+            log.error(f"Failed to get instruments: {e}", exc_info=True)
+            return {}, {}
+
+        tradeable_symbols = self.config.get('account', {}).get('tradeable_symbols', [])
+
+        for symbol in tradeable_symbols:
+            log.info(f"Processing data for underlying: {symbol}")
+
+            # 2. Get underlying instrument data
+            underlying_instrument_series = instruments_df[instruments_df['tradingsymbol'] == symbol]
+            if underlying_instrument_series.empty:
+                log.warning(f"Could not find instrument data for underlying: {symbol}")
+                continue
+
+            underlying_instrument = underlying_instrument_series.iloc[0]
+            underlying_token = underlying_instrument['instrument_token']
+
+            # Assuming index options are in NFO, stocks in NSE
+            if underlying_instrument['exchange'] == 'NFO' and underlying_instrument['instrument_type'] == 'FUT':
+                 # It's a future, find the index
+                 underlying_quote_key = f"NFO:{symbol}"
+            elif underlying_instrument['exchange'] == 'NSE' and underlying_instrument['instrument_type'] == 'EQ':
+                underlying_quote_key = f"NSE:{symbol}"
+            else:
+                 # It might be an index itself, e.g. NIFTY 50. Let's try NFO.
+                 underlying_quote_key = f"NFO:{symbol}"
+
+
+            quote_result = self.broker.get_quote(underlying_quote_key)
+            if not quote_result or underlying_quote_key not in quote_result:
+                 log.warning(f"Could not fetch quote for underlying: {symbol} with key {underlying_quote_key}")
+                 # Fallback for indices like NIFTY, BANKNIFTY which are in NSE
+                 if underlying_instrument['exchange'] == 'NFO':
+                      underlying_quote_key = f"NSE:{symbol}"
+                      quote_result = self.broker.get_quote(underlying_quote_key)
+                      if not quote_result or underlying_quote_key not in quote_result:
+                           log.warning(f"Could not fetch quote for underlying with fallback: {symbol}")
+                           continue
+                 else:
+                    continue
+
+            underlying_price = quote_result[underlying_quote_key]['last_price']
+
+
+            # 3. Find nearest expiry and filter option chain
+            options_df = instruments_df[
+                (instruments_df['name'] == symbol) &
+                (instruments_df['segment'] == 'NFO-OPT')
+            ].copy()
+            options_df['expiry'] = pd.to_datetime(options_df['expiry']).dt.date
+
+            today = datetime.now().date()
+            future_expiries = sorted([d for d in options_df['expiry'].unique() if d >= today])
+            if not future_expiries:
+                log.warning(f"No future expiries found for {symbol}")
+                continue
+
+            nearest_expiry = future_expiries[0]
+            log.info(f"Using nearest expiry for {symbol}: {nearest_expiry}")
+
+            option_chain_df = options_df[options_df['expiry'] == nearest_expiry]
+
+            # 4. Fetch quotes for the entire option chain
+            instrument_list = [f"NFO:{ts}" for ts in option_chain_df['tradingsymbol']]
+
+            # Batch requests to avoid hitting API limits
+            batch_size = 400 # Kite quote API limit is around 500
+            option_quotes = {}
+            for i in range(0, len(instrument_list), batch_size):
+                batch = instrument_list[i:i + batch_size]
+                try:
+                    option_quotes.update(self.broker.get_quote(*batch))
+                except Exception as e:
+                    log.error(f"Error fetching quote batch for {symbol}: {e}")
+
+            if not option_quotes:
+                log.warning(f"Could not fetch quotes for option chain of {symbol}")
+                continue
+
+            # 5. Process data and calculate features
+            processed_chain = []
+            for instrument_id, quote in option_quotes.items():
+                tradingsymbol = instrument_id.split(':')[1]
+                option_details_series = option_chain_df[option_chain_df['tradingsymbol'] == tradingsymbol]
+
+                if option_details_series.empty:
+                    continue
+                option_details = option_details_series.iloc[0]
+
+                time_to_expiration_days = (nearest_expiry - today).days
+                time_to_expiration_years = max(time_to_expiration_days, 0) / 365.0
+
+                iv = self.feature_calculator.calculate_iv(
+                    option_price=quote['last_price'],
+                    underlying_price=underlying_price,
+                    strike_price=option_details['strike'],
+                    time_to_expiration_years=time_to_expiration_years,
+                    flag=option_details['instrument_type'].lower()[0]
+                )
+
+                greeks = {}
+                if pd.notna(iv):
+                    greeks = self.feature_calculator.calculate_greeks(
+                        underlying_price=underlying_price,
+                        strike_price=option_details['strike'],
+                        time_to_expiration_years=time_to_expiration_years,
+                        iv=iv,
+                        flag=option_details['instrument_type'].lower()[0]
+                    )
+
+                processed_chain.append({
+                    'tradingsymbol': tradingsymbol,
+                    'instrument_token': quote['instrument_token'],
+                    'strike_price': option_details['strike'],
+                    'option_type': option_details['instrument_type'],
+                    'last_price': quote['last_price'],
+                    'volume': quote['volume'],
+                    'oi': quote['oi'],
+                    'iv': iv,
+                    **greeks
+                })
+
+            if not processed_chain:
+                log.warning(f"No options processed for {symbol}. Skipping.")
+                continue
+
+            processed_chain_df = pd.DataFrame(processed_chain)
+            all_market_data[symbol] = processed_chain_df
+
+            # 6. Calculate features for the underlying
+            to_date = datetime.now()
+            from_date = to_date - timedelta(days=365)
+            historical_data = self.broker.get_historical_data(
+                underlying_token, from_date.strftime('%Y-%m-%d'), to_date.strftime('%Y-%m-%d'), 'day'
+            )
+
+            historical_df = pd.DataFrame(historical_data)
+            if not historical_df.empty:
+                historical_df_with_indicators = self.feature_calculator.add_technical_indicators(historical_df.copy())
+                all_features[symbol] = {'daily_data': historical_df_with_indicators}
+
+            # 7. Fetch recent minute data for spike prediction model
+            try:
+                to_date_min = datetime.now()
+                from_date_min = to_date_min - timedelta(days=2)
+
+                minute_data = self.broker.get_historical_data(
+                    underlying_token,
+                    from_date_min.strftime('%Y-%m-%d %H:%M:%S'),
+                    to_date_min.strftime('%Y-%m-%d %H:%M:%S'),
+                    '5minute'
+                )
+
+                if minute_data:
+                    minute_df = pd.DataFrame(minute_data)
+                    # Calculate features needed for the model
+                    minute_df['returns'] = minute_df['close'].pct_change()
+                    minute_df['rolling_std'] = minute_df['returns'].rolling(window=12).std()
+
+                    # Store it in the features dictionary
+                    if symbol not in all_features:
+                        all_features[symbol] = {}
+                    all_features[symbol]['minute_data'] = minute_df
+            except Exception as e:
+                log.error(f"Failed to fetch or process minute data for {symbol}. Error: {e}", exc_info=True)
+
+        log.info("Data pipeline execution finished.")
+        return all_market_data, all_features
 
 def main():
     """The main entry point of the application."""

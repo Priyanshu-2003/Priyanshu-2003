@@ -22,25 +22,25 @@ This project provides a foundational framework for a sophisticated, production-g
 
 This repository contains the foundational framework for the trading engine. Core components are in place, but the most advanced (and highest-risk) features from the original specification have **not** been implemented and are considered future work.
 
-### Implemented Foundational Features
+### Implemented Features
 - **Modular Project Structure:** A clean, organized codebase.
 - **Configuration:** Fully driven by a `config.yaml` file.
 - **Broker Integration:** A robust wrapper for the Zerodha Kite Connect API.
 - **Redis Caching:** A Redis client for caching and real-time messaging.
-- **Feature Engine:** A class for calculating features like technical indicators and basic option greeks.
-- **Strategy Framework:** An abstract base class for strategies, with a sample `BullCallSpreadStrategy`.
+- **Feature Engine:** A class for calculating features like technical indicators and option greeks.
+- **ML-Powered Strategy:** A `SpikeDirectionStrategy` that uses Open Interest data for market direction and a trained ML model to predict price spikes.
+- **ML Training Pipeline:** Scripts to label historical data (`label_spikes.py`) and train a spike prediction model (`train_spike_model.py`).
+- **Strategy Framework:** An abstract base class for creating new strategies.
 - **Execution Handler:** A module to place orders received from strategies.
 - **Risk Manager:** A foundational risk module for pre-trade checks and daily loss monitoring.
-- **Auditable Logging:** Structured JSON logging for production environments.
-- **Backtesting Framework:** A simplified, event-driven backtester to simulate strategy performance.
+- **Live Dashboard:** A real-time dashboard built with Streamlit to visualize market direction signals and spike alerts (`dashboard.py`).
+- **Backtesting Scripts:** A simplified backtester for the new spike strategy to evaluate model performance.
 
-### Planned Advanced Features (Not Implemented)
-- **Machine Learning:** HMM regime models, MLP+LSTM trade filters, Bayesian hyperparameter tuning.
-- **Advanced Strategies:** Dynamic Hedged Straddles, Gamma-Scalping, OI Arbitrage.
-- **Sophisticated Sizing:** Volatility targeting, Kelly Criterion sizing.
-- **Complex Execution:** Laddered or IOC slice orders.
-- **Advanced Risk Rules:** Adaptive stops based on volatility predictions.
-- **Dashboards:** Streamlit or Grafana UI for monitoring.
+### Planned Future Enhancements
+- **Advanced ML Models:** Implement more sophisticated models like LSTMs or Transformers for prediction.
+- **More Sophisticated Strategies:** Add strategies like Dynamic Hedged Straddles, Gamma-Scalping, etc.
+- **Advanced Execution:** Implement complex order types like laddered or IOC slice orders.
+- **Full-Featured Backtester:** Enhance the backtesting engine to handle intraday data and complex events more accurately.
 
 ---
 
@@ -68,5 +68,41 @@ This repository contains the foundational framework for the trading engine. Core
 5.  **Run the Engine (Live/Paper Trading):**
     ```bash
     # Ensure your configuration is correct before running
+    python -m trading_engine.main
+    ```
+
+---
+## Workflow for the ML Strategy & Dashboard
+
+This project includes a full pipeline for training a spike-prediction model and visualizing its output.
+
+**Step 1: Label Historical Data**
+-   This script downloads 5-minute data for an instrument and labels "spikes" based on price volatility.
+    ```bash
+    python trading_engine/scripts/label_spikes.py
+    ```
+
+**Step 2: Train the Spike Prediction Model**
+-   This script uses the labeled data from the previous step to train a RandomForest model.
+-   The trained model is saved to the `models/` directory.
+    ```bash
+    python trading_engine/scripts/train_spike_model.py
+    ```
+
+**Step 3: Backtest the Strategy (Optional but Recommended)**
+-   This script runs a simplified backtest to evaluate the performance of the ML model.
+    ```bash
+    python trading_engine/scripts/backtest_spike_strategy.py
+    ```
+
+**Step 4: Launch the Dashboard**
+-   Run the Streamlit dashboard in a separate terminal. It will connect to Redis to get live data from the engine.
+    ```bash
+    streamlit run trading_engine/dashboard.py
+    ```
+
+**Step 5: Run the Main Engine**
+-   With the dashboard running, you can start the main engine. It will now use the trained model to generate spike alerts, which will appear on the dashboard.
+    ```bash
     python -m trading_engine.main
     ```

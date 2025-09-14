@@ -12,7 +12,7 @@ class BaseStrategy(ABC):
     strategy in a consistent manner.
     """
 
-    def __init__(self, strategy_config: Dict[str, Any]):
+    def __init__(self, strategy_config: Dict[str, Any], redis_cache=None):
         """
         Initializes the strategy with its specific configuration.
 
@@ -20,9 +20,11 @@ class BaseStrategy(ABC):
             strategy_config: A dictionary containing all parameters
                              relevant to this strategy, loaded from the
                              main config file.
+            redis_cache: An optional RedisCache client instance.
         """
         self.config = strategy_config
         self.name = self.config.get('name', 'UnnamedStrategy')
+        self.redis_cache = redis_cache
 
     @abstractmethod
     def find_trade_opportunities(self, market_data: Dict[str, pd.DataFrame],
